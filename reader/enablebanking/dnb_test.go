@@ -248,3 +248,80 @@ func TestDNBMapperSkipsNonBookedTransactions(t *testing.T) {
 		t.Errorf("pending transaction mapped to %+v, want nil", got)
 	}
 }
+
+// TestDNBMapperBareReferenceElementSharesID covers the 20/11 duplicates: DNB
+// sends a Giro Efaktura payment either with a bare digits element before the
+// text or without it. Payee and memo match, so the IDs must match too.
+func TestDNBMapperBareReferenceElementSharesID(t *testing.T) {
+	reader := dnbTestReader(t, "DNB")
+	account := dnbTestAccount(t)
+
+	withRef := dnbTestTx("50417263", "Giro, Testfirma As, Efaktura")
+	withoutRef := dnbTestTx("Giro, Testfirma As, Efaktura")
+	withoutRef.ReferenceNumber = "REF-0003"
+
+	tx1, err := reader.Mapper(account, withRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx2, err := reader.Mapper(account, withoutRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tx1 == nil || tx2 == nil {
+		t.Fatal("expected mapped transactions")
+	}
+	if tx1.ID != tx2.ID {
+		t.Errorf("IDs differ: %q != %q", tx1.ID, tx2.ID)
+	}
+	if tx1.Payee != tx2.Payee || tx1.Memo != tx2.Memo {
+		t.Errorf("payee/memo differ: %q/%q != %q/%q", tx1.Payee, tx1.Memo, tx2.Payee, tx2.Memo)
+	}
+}
+
+// TestDNBMapperBareReferenceElementKeepsDistinctPayments checks that dropping
+// the bare element does not merge payments to different payees.
+func TestDNBMapperBareReferenceElementKeepsDistinctPayments(t *testing.T) {
+	reader := dnbTestReader(t, "DNB")
+	account := dnbTestAccount(t)
+
+	first := dnbTestTx("50417263", "Giro, Testfirma As, Efaktura")
+	second := dnbTestTx("50417263", "Giro, Annenfirma As, Efaktura")
+
+	tx1, err := reader.Mapper(account, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx2, err := reader.Mapper(account, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tx1.ID == tx2.ID {
+		t.Errorf("different payees share ID %q", tx1.ID)
+	}
+}
+
+// TestDropBareReferenceElements covers the element rule directly. A remittance
+// with no text elements must be kept, otherwise the transaction would hash to
+// an empty value.
+func TestDropBareReferenceElements(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{name: "digits before text", in: []string{"50417263", "Giro, X, Efaktura"}, want: []string{"Giro, X, Efaktura"}},
+		{name: "text only", in: []string{"Giro, X, Efaktura"}, want: []string{"Giro, X, Efaktura"}},
+		{name: "digits only kept", in: []string{"50417263"}, want: []string{"50417263"}},
+		{name: "digits in text kept", in: []string{"Giro 4821, X"}, want: []string{"Giro 4821, X"}},
+		{name: "digits between text kept order", in: []string{"Testfirma As", "12345", "Kjop"}, want: []string{"Testfirma As", "Kjop"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := dropBareReferenceElements(tc.in)
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("dropBareReferenceElements(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
