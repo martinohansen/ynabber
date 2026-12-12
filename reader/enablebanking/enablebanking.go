@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -240,6 +241,9 @@ type Reader struct {
 	// retryDelay overrides the default backoff between retries.
 	// Zero means use retryBaseDelay. Set in tests to keep them fast.
 	retryDelay time.Duration
+	// churn logs transaction IDs that appear or disappear between fetches.
+	// Nil in tests that build a Reader literal, which disables the logging.
+	churn *idChurnTracker
 }
 
 // NewReader returns a new EnableBanking reader
@@ -274,6 +278,7 @@ func NewReader(logger *slog.Logger, dataDir string) (Reader, error) {
 		Auth:   auth,
 		Client: client,
 		logger: logger,
+		churn:  newIDChurnTracker(),
 	}, nil
 }
 
@@ -364,6 +369,7 @@ func (r Reader) fetchSessionTransactions(ctx context.Context, session Session) (
 		accountLogger.Info("fetched transactions", "booked", len(txResp.Transactions), "pending", len(txResp.Pending))
 
 		// Process booked transactions
+		observed := make(map[string]string, len(txResp.Transactions))
 		for _, ebTx := range txResp.Transactions {
 			tx, err := r.Mapper(account, ebTx)
 			if err != nil {
@@ -372,9 +378,20 @@ func (r Reader) fetchSessionTransactions(ctx context.Context, session Session) (
 			}
 
 			if tx != nil {
+				idSource := transactionIDSource(ebTx)
+				if isDNB(r.Config.ASPSP) {
+					idSource = "synthetic"
+				}
+				accountLogger.Debug("mapped transaction",
+					"id", tx.ID,
+					"id_source", idSource,
+					"shape", remittanceShape(ebTx),
+				)
+				observed[string(tx.ID)] = ebTx.BookingDate
 				results = append(results, *tx)
 			}
 		}
+		r.churn.observe(accountLogger, account.StableID(), observed, time.Now())
 
 		// Log progress
 		rate := float64(i+1) / float64(len(session.Accounts)) * 100
@@ -408,6 +425,12 @@ func accountIdentifierForLog(account AccountInfo) string {
 func loadEnvConfig(cfg *Config) error {
 	if err := envconfig.Process("", cfg); err != nil {
 		return fmt.Errorf("processing config: %w", err)
+	}
+	// Fail rather than ignore: the old variable applied to every ASPSP, and
+	// silently dropping it would change synthetic IDs and re-import
+	// transactions.
+	if os.Getenv("ENABLEBANKING_SYN_ID_REGEX") != "" {
+		return fmt.Errorf("ENABLEBANKING_SYN_ID_REGEX is no longer supported; rename it to ENABLEBANKING_DNB_SYN_ID_REGEX (it now applies only to DNB)")
 	}
 	return nil
 }
