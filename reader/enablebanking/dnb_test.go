@@ -6,9 +6,9 @@ import (
 )
 
 // dnbTestSynIDRegex is the ENABLEBANKING_DNB_SYN_ID_REGEX value used in
-// production: the card patterns, the 8-digit and Propayref patterns, and the
-// Giro and Overføring Innland patterns.
-const dnbTestSynIDRegex = `(?i)^Visa(\s+\d{6})?,?\s*;(?i)\b(?:Aut\.\s*\d+|Ark\.Ref\s*\*?\s*\d+|Versjon\s+\d+|Kl\.\s*\d{1,2}[.:]\d{2}|Dato\s*\d{1,2}[.:]\d{2}(?:\s+kl\.\s*\d{1,2}[.:]\d{2})?);\s\d{8}\b;(?:^|,\s*)Propayref:\S+;(?i)\bGiro\b(?:\s+\d+)?;(?i)\bOverføring\s+Innland\b(?:\s+\d+)?`
+// production: the card patterns, the 8-digit and Propayref patterns, the Giro,
+// Overføring Innland and Kontoregulering patterns, and the Vipps colon pattern.
+const dnbTestSynIDRegex = `(?i)^Visa(\s+\d{6})?,?\s*;(?i)\b(?:Aut\.\s*\d+|Ark\.Ref\s*\*?\s*\d+|Versjon\s+\d+|Kl\.\s*\d{1,2}[.:]\d{2}|Dato\s*\d{1,2}[.:]\d{2}(?:\s+kl\.\s*\d{1,2}[.:]\d{2})?);\s\d{8}\b;(?:^|,\s*)Propayref:\S+;(?i)\bGiro\b(?:\s+\d+)?;(?i)\bOverføring\s+Innland\b(?:\s+\d+)?;(?i)\bKontoregulering\b(?:\s+\d+)?;(?i)\bVipps\s*:`
 
 func dnbTestReader(t *testing.T, aspsp string) Reader {
 	t.Helper()
@@ -84,6 +84,16 @@ func TestDNBMapperRemittanceVariantsShareID(t *testing.T) {
 			name:    "propayref appended",
 			withRef: []string{"Testselskap As, Kjop"},
 			without: []string{"Testselskap As, Kjop, Propayref:ABC123XYZ"},
+		},
+		{
+			name:    "kontoregulering reference",
+			withRef: []string{"Kontoregulering 3949, Madde Konsert"},
+			without: []string{"Kontoregulering, Madde Konsert"},
+		},
+		{
+			name:    "vipps colon spacing with visa prefix",
+			withRef: []string{"Visa 100021, Vipps :Meny Levert Hjem Os"},
+			without: []string{"Visa, Vipps:Meny Levert Hjem Os"},
 		},
 		{
 			name:    "overforing innland split elements",
